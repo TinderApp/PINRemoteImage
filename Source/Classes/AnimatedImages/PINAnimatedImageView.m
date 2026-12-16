@@ -126,10 +126,17 @@
     }
 
     // Animated Image can take a while to dealloc, let's try and do it off main.
-    __block PINCachedAnimatedImage *strongAnimatedImage = previousAnimatedImage;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        strongAnimatedImage = nil;
-    });
+    // Hand over a retained pointer, not a `__block` variable: ThreadSanitizer reports the
+    // variable's cleanup on main as a race with the block's write.
+    if (previousAnimatedImage != nil) {
+        void *retainedPreviousAnimatedImage = (__bridge_retained void *)previousAnimatedImage;
+        previousAnimatedImage = nil;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            PINCachedAnimatedImage *releasedOffMain __attribute__((objc_precise_lifetime)) =
+                (__bridge_transfer PINCachedAnimatedImage *)retainedPreviousAnimatedImage;
+            (void)releasedOffMain;
+        });
+    }
 }
 
 - (PINCachedAnimatedImage *)animatedImage
